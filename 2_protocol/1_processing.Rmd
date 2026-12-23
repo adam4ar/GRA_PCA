@@ -1,0 +1,305 @@
+```{r}
+#| include: FALSE
+# Setting the include chunk option to false will prevent this chunk from
+#   having any effect on the rendered report
+
+# Set the default value of the echo chunk option to false to prevent code
+#   from being echoed to the report unless it is explicitly overridden
+#   in a given chunk.
+# Set the default value of the results chunk option to "asis" to prevent any
+#   text sent to output within the chunk from being reformatted before being
+#   interpreted as markdown.
+knitr::opts_chunk$set(echo = FALSE, results = "asis")
+
+# Create an environment to use for saving incremental metadata for later
+```
+
+```{r}
+# load the required packages
+library(dplyr)
+library(prospectr)
+library(pls)
+library(stats)
+library(tripack)
+library(resemble)
+library(ggplot2)
+library(ggrepel)
+
+# default colour used in the plots
+colo <-  rgb(red = 0.5, green = 0.5, blue = 0.5, alpha = 0.3)
+```
+
+
+```{r}
+# Specify the folder containing the input dataset.
+raw_agg_folder <- "./1_input/Aggregated_Dataset"
+
+# Specify the file containing the input dataset.
+raw_agg_file <- "afsis_geochemistry_mir.csv"
+
+# Specify the path to the input dataset.
+raw_agg_path <- "./1_input/Aggregated_Dataset/afsis_geochemistry_mir.csv"
+```
+
+```{r}
+raw_agg_data <- read.csv(raw_agg_path)
+```
+
+
+```{r create-spectral-matrix}
+# find all spectral values (Select only m followed by an integer or decimal number, e.g. m4001.6.)
+spectral_bands <- grepl("^m[0-9]+([.][0-9]+)?$", names(raw_agg_data))
+
+
+# Create a matrix for the spectral values. Rows are soil samples. Columns are MIR wavenumbers in cm^-1.
+spectra_matrix <- as.matrix(raw_agg_data[spectral_bands])
+colnames(spectra_matrix) <- sub("^m", "", colnames(spectra_matrix))
+wavenumbers <- as.numeric(colnames(spectra_matrix))
+
+
+# Assign the matrix directly to keep it as one data frame variable.
+raw_spec_data <- raw_agg_data[!spectral_bands]
+rownames(spectra_matrix) <- raw_agg_data$SSN
+raw_spec_data$spec <- spectra_matrix
+```
+
+```{r}
+# Plot original spectra
+matplot(
+  x = wavenumbers,
+  y = t(raw_spec_data$spec),
+  xlab = expression("Wavenumber (cm"^-1*")"),
+  ylab = "Spectral response",
+  xlim = rev(range(wavenumbers)),
+  type = "l",
+  lty = 1,
+  col = colo
+)
+
+```
+
+
+
+```{r}
+# R: center the data
+raw_spec_data$spec_cnt <- scale(
+  raw_spec_data$spec,
+  center = TRUE,
+  scale = FALSE
+)
+# R: create the plots
+matplot(
+  x = wavenumbers,
+  y = t(raw_spec_data$spec_cnt),
+  xlab = expression("Wavenumber (cm"^-1 * ")"),
+  ylab = "Mean-centered spectral response",
+  xlim = rev(range(wavenumbers)),
+  type = "l",
+  lty = 1,
+  col = colo,
+  main = "Mean-centered MIR spectra"
+)
+
+abline(h = 0, lty = 2)
+grid()
+
+
+
+```
+
+
+
+```{r}
+# principal component of the spectra
+pcspectra <- stats::prcomp(
+  raw_spec_data$spec,
+  center = TRUE,
+  scale. = FALSE
+)
+
+# amount of variance explained by each component 1 to 10
+pca_summary <- summary(pcspectra)$importance
+pca_summary[, 1:10]
+
+```
+
+```{r}
+# proportions and cumulative proportions of variance explained
+variance_prop <- pcspectra$sdev^2 / sum(pcspectra$sdev^2)
+cumulative_prop <- cumsum(variance_prop)
+```
+
+```{r}
+# plot the variances explained by each component
+screeplot(pcspectra,
+npcs = 10,
+main = " ",
+type = "lines")
+
+# Percentage of variance explained
+plot(variance_prop[1:10], type = "b",
+xlab = "Principal Component",
+ylab = "Proportion of variance explained")
+```
+
+```{r}
+# principal component scores
+pcsscores <- pcspectra$x
+
+# plot the scores
+plot(x = pcsscores[,1],
+y = pcsscores[,2],
+xlab = sprintf("PC1 (%.1f%%)", 100 * variance_prop[1]),
+ylab = sprintf("PC2 (%.1f%%)", 100 * variance_prop[2]),
+pch = 16,
+col = rgb(red = 0.5, green = 0.5, blue = 0.5, alpha = 0.5))
+```
+
+```{r}
+
+# plot the first loading of the PC of the response spectra
+plot(wavenumbers, pcspectra$rotation[,1],
+type ="l",
+ylab ="Loading",
+xlab = expression("Wavenumber (cm"^-1*")"),
+xlim = rev(range(wavenumbers)),
+col = rgb(red = 1, green = 0, blue = 0, alpha = 1),
+ylim = range(pcspectra$rotation[, 1:2]))
+# add to the plot the second loading of the PC of the response spectra
+lines(wavenumbers, pcspectra$rotation[,2],
+type ="l",
+ylab ="Loading",
+xlab = expression("Wavenumber (cm"^-1*")"),
+col = rgb(red = 0, green = 0, blue = 1, alpha = 1))
+# add a legend
+legend("bottomright",
+bty = "n", cex = 0.75,
+legend = c("First loading", "Second loading"),
+lty = c(1, 1),
+col = c("red", "blue"))
+abline(h=0)
+
+```
+```{r}
+# find the last component above a numerical tolerance
+last_pc <- max(which(pcspectra$sdev >
+max(pcspectra$sdev) * sqrt(.Machine$double.eps)))
+# plot a late principal component loading
+plot(wavenumbers, pcspectra$rotation[, last_pc],
+type = "l",
+ylab = "Loading",
+xlab = expression("Wavenumber (cm"^-1*")"),
+col = rgb(red = 0.5, green = 0.5, blue = 0.5, alpha = 0.5),
+main = paste("Loading of PC", last_pc))
+```
+
+```{r}
+# make a biplot of the first two principal components scores and loadings
+biplot(
+  pcspectra,
+  col = c(
+    rgb(red = 0.5, green = 0.5, blue = 0.5, alpha = 1),
+    rgb(red = 1, green = 0, blue = 0, alpha = 0.5)
+  ),
+  xlab = "PC 1",
+  ylab = "PC 2"
+)
+abline(v = 0, h = 0)
+```
+
+```{r}
+# perform a triangulation of the PCA scores
+randTr <- tri.mesh(pcsscores[,1], pcsscores[,2])
+# from triangulation returns the nodes that are on boundary i.e. convex hull
+randCh <- convex.hull(randTr, plot.it = F)
+
+# plot PCA scores
+plot(pcsscores[,1], pcsscores[,2],
+xlab ="PCA 1",
+ylab ="PCA 2",
+pch = 16,
+col = rgb(red = 0.5, green = 0.5, blue = 0.5, alpha = 0.5))
+# draw convex hull
+lines(c(randCh$x, randCh$x[1]), c(randCh$y,randCh$y[1]),
+col="red",
+lwd=1)
+
+```
+
+```{r}
+pca.Am_Ox_Al <- ortho_projection(
+Xr = raw_spec_data$spec,
+Yr = matrix(raw_spec_data$Am_Ox_Al, ncol = 1),
+method = "pca",
+ncomp = ncomp_by_opc(max_ncomp = 40),
+center = TRUE,
+scale = FALSE
+)
+pca.Am_Ox_Al$ncomp
+```
+```{r}
+# Scores (observations). Combine PCA scores with selected sample attributes
+scores_df <- data.frame(
+  SSN = raw_spec_data$SSN,
+  Country = raw_spec_data$Country,
+  Site = raw_spec_data$Site,
+  Depth = raw_spec_data$Depth,
+  CORG = raw_spec_data$CORG,
+  Am_Ox_Al = raw_spec_data$Am_Ox_Al,
+  Am_Ox_Fe = raw_spec_data$Am_Ox_Fe,
+  Caex = raw_spec_data$Caex,
+  Clay_2um = raw_spec_data$Clay_2um,
+  pH = raw_spec_data$pH,
+  pcsscores[, 1:10]
+)
+
+# Loadings (variables)
+loadings_df <- data.frame(
+  Wavenumber = wavenumbers,
+  pcspectra$rotation[, 1:10]
+)
+
+
+# Filter loadings_df to include only selected variables
+selected_variables <- c(2925.5, 1511.9, 1619.9)
+
+# Extract loadings corresponding to selected wavenumbers
+filtered_loadings_df <- loadings_df[
+  loadings_df$Wavenumber %in% selected_variables,
+]
+
+# use one display multiplier for all loading arrows
+arrow_scale <- 125
+
+# Plotting observations
+gg <- ggplot() +
+  geom_point(data = scores_df, aes(x = PC1, y = PC2, color = "Observations")) +
+  scale_color_manual(values = c("Observations" = "blue", "Variables" = "red")) +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  labs(colour = NULL) +
+  scale_y_continuous(expand = expansion(mult = 0.15)) +
+  coord_equal()
+
+
+
+
+# Adjusting arrow length
+gg <- gg + geom_segment(data = filtered_loadings_df, aes(x = 0, y = 0,
+xend = PC1 * arrow_scale,
+yend = PC2 * arrow_scale,
+color = "Variables"),
+arrow = grid::arrow(type = "open",
+length = grid::unit(0.2, "inches")))
+
+# Adding selected variable labels
+gg <- gg + geom_text(data = filtered_loadings_df,
+aes(x = PC1 * arrow_scale, y =PC2 * arrow_scale,
+label = Wavenumber),
+hjust = 1.2,
+vjust = 1.2)
+# Display the plot
+print(gg)
+
+```
+
